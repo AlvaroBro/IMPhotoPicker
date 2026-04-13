@@ -427,12 +427,15 @@ extension IMAssetsCollectionViewController: PHPhotoLibraryChangeObserver {
                         if let inserted = changes.insertedIndexes, !inserted.isEmpty {
                             self.collectionView.insertItems(at: inserted.map { IndexPath(item: $0, section: 0) })
                         }
-                        if let changed = changes.changedIndexes, !changed.isEmpty {
-                            self.collectionView.reloadItems(at: changed.map { IndexPath(item: $0, section: 0) })
-                        }
                         changes.enumerateMoves { fromIndex, toIndex in
                             self.collectionView.moveItem(at: IndexPath(item: fromIndex, section: 0),
                                                         to: IndexPath(item: toIndex, section: 0))
+                        }
+                    }, completion: { [weak self] _ in
+                        // changedIndexes live in the post-change index space and
+                        // can collide with deletes/inserts/moves inside the batch.
+                        if let changed = changes.changedIndexes, !changed.isEmpty {
+                            self?.collectionView.reloadItems(at: changed.map { IndexPath(item: $0, section: 0) })
                         }
                     })
                 } else {
