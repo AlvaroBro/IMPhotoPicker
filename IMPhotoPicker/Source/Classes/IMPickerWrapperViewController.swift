@@ -42,6 +42,7 @@ import Photos
     // MARK: - Private Properties
     private let childNavigationController: UINavigationController
     private var selectedAssetCount: Int = 0
+    private var isDismissingWithInputBar = false
 
     // MARK: - Initializers
     public init() {
@@ -99,11 +100,11 @@ import Photos
 
     // MARK: - Public Methods
     public override var inputAccessoryView: UIView? {
-        return selectedAssetCount > 0 ? inputBar : nil
+        return !isDismissingWithInputBar && selectedAssetCount > 0 ? inputBar : nil
     }
     
     public override var canBecomeFirstResponder: Bool {
-        return selectedAssetCount > 0
+        return !isDismissingWithInputBar && selectedAssetCount > 0
     }
     
     public override func resignFirstResponder() -> Bool {
@@ -113,6 +114,13 @@ import Photos
             return inputBar.resignFirstResponder()
         }
         return false
+    }
+
+    public func prepareForInputBarDismissal() {
+        isDismissingWithInputBar = true
+        _ = inputBar.textView.resignFirstResponder()
+        _ = super.resignFirstResponder()
+        reloadInputViews()
     }
 
     // MARK: - Private Methods
