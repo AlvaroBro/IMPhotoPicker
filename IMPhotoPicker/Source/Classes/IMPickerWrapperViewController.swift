@@ -12,6 +12,8 @@ import Photos
 @objc public protocol IMPickerWrapperViewControllerDelegate: IMPickerViewControllerDelegate {
     /// Called when the send button is tapped.
     func pickerWrapperViewController(_ controller: IMPickerWrapperViewController, didTapSendWithText text: String, selection: [PHAsset], hdModeEnabled: Bool)
+
+    @objc optional func pickerWrapperViewController(_ controller: IMPickerWrapperViewController, didTapEditWithText text: String, selection: [PHAsset], hdModeEnabled: Bool)
 }
 
 // MARK: - IMPickerWrapperViewController
@@ -28,6 +30,10 @@ import Photos
     
     /// Delegate for container events.
     public weak var delegate: IMPickerWrapperViewControllerDelegate?
+
+    public var allowsEditing: Bool = false {
+        didSet { inputBar.showsEditButton = allowsEditing }
+    }
     
     /// The internally instantiated picker.
     public let pickerViewController: IMPickerViewController
@@ -43,6 +49,7 @@ import Photos
     private let childNavigationController: UINavigationController
     private var selectedAssetCount: Int = 0
     private var isDismissingWithInputBar = false
+    private var editThumbnailRequests: [PHImageRequestID] = []
 
     // MARK: - Initializers
     public init() {
@@ -88,6 +95,7 @@ import Photos
         ])
         
         inputBar.sendButton.addTarget(self, action: #selector(sendButtonTapped), for: .touchUpInside)
+        inputBar.editButton.addTarget(self, action: #selector(editButtonTapped), for: .touchUpInside)
     }
     
     override open func viewDidLayoutSubviews() {
@@ -116,6 +124,14 @@ import Photos
         return false
     }
 
+    public func restoreInputBar() {
+        isDismissingWithInputBar = false
+        reloadInputViews()
+        if selectedAssetCount > 0, !inputBar.isFirstResponder {
+            becomeFirstResponder()
+        }
+    }
+
     public func prepareForInputBarDismissal() {
         isDismissingWithInputBar = true
         _ = inputBar.textView.resignFirstResponder()
@@ -135,6 +151,31 @@ import Photos
         }
     }
     
+    @objc private func editButtonTapped() {
+        delegate?.pickerWrapperViewController?(self, didTapEditWithText: inputBar.textView.text ?? "", selection: pickerViewController.assets, hdModeEnabled: pickerViewController.isHDModeEnabled)
+    }
+
+    private func updateEditThumbnails(selection: [PHAsset]) {
+        guard allowsEditing else { return }
+        editThumbnailRequests.forEach { PHImageManager.default().cancelImageRequest($0) }
+        editThumbnailRequests.removeAll()
+        let count = selection.count
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.isNetworkAccessAllowed = true
+        let size = CGSize(width: 120, height: 120)
+        var front: UIImage?
+        var back: UIImage?
+        inputBar.editButton.setThumbnails(front: nil, back: nil, count: count)
+        for (index, asset) in selection.prefix(2).enumerated() {
+            let id = PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) { [weak self] image, _ in
+                if index == 0 { front = image } else { back = image }
+                self?.inputBar.editButton.setThumbnails(front: front, back: back, count: count)
+            }
+            editThumbnailRequests.append(id)
+        }
+    }
+
     @objc private func sendButtonTapped() {
         delegate?.pickerWrapperViewController(self, didTapSendWithText: inputBar.textView.text ?? "", selection: pickerViewController.assets, hdModeEnabled: pickerViewController.isHDModeEnabled)
     }
@@ -206,6 +247,7 @@ extension IMPickerWrapperViewController: IMPickerViewControllerDelegate {
 
     public func pickerViewController(_ controller: IMPickerViewController, didUpdateSelection selection: [PHAsset], hdModeEnabled: Bool) {
         self.inputBar.badgeCount = selection.count
+        updateEditThumbnails(selection: selection)
         delegate?.pickerViewController(controller,
             didUpdateSelection: selection,
             hdModeEnabled: hdModeEnabled

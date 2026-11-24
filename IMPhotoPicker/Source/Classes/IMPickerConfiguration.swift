@@ -125,4 +125,6 @@ import UIKit
     
     /// The badge color for the send button, if a badge is displayed.
     public var sendButtonBadgeColor: UIColor?
+
+    public var editButtonImage: UIImage?
 }
