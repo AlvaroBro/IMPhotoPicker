@@ -48,7 +48,8 @@ import Photos
     // MARK: - Private Properties
     private let childNavigationController: UINavigationController
     private var selectedAssetCount: Int = 0
-    private var isDismissingWithInputBar = false
+    private var shouldRestoreTextFocus = false
+    private let inputBarBackdrop = UIView()
     private var editThumbnailRequests: [PHImageRequestID] = []
 
     // MARK: - Initializers
@@ -61,13 +62,9 @@ import Photos
         pickerViewController.delegate = self
         
         NotificationCenter.default.addObserver(self,
-                                               selector: #selector(keyboardWillChangeFrame(notification:)),
-                                               name: UIResponder.keyboardWillChangeFrameNotification,
-                                               object: nil)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(keyboardWillHide(notification:)),
-                                               name: UIResponder.keyboardWillHideNotification,
-                                               object: nil)
+                                               selector: #selector(textDidBeginEditing),
+                                               name: UITextView.textDidBeginEditingNotification,
+                                               object: inputBar.textView)
     }
 
     required public init?(coder: NSCoder) {
@@ -94,61 +91,113 @@ import Photos
             childNavigationController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         
+        setupInputBar()
         inputBar.sendButton.addTarget(self, action: #selector(sendButtonTapped), for: .touchUpInside)
         inputBar.editButton.addTarget(self, action: #selector(editButtonTapped), for: .touchUpInside)
     }
     
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        presentationController?.presentedView?.gestureRecognizers?
+            .compactMap { $0 as? UIPanGestureRecognizer }
+            .forEach { $0.addTarget(self, action: #selector(sheetDragged(_:))) }
+    }
+
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         
-        if pickerViewController.contentInsetBottom == 0 && view.safeAreaInsets.bottom > 0 {
-            pickerViewController.contentInsetBottom = view.safeAreaInsets.bottom
+        let bottomInset = selectedAssetCount > 0 ? view.bounds.maxY - inputBar.frame.minY : view.safeAreaInsets.bottom
+        if pickerViewController.contentInsetBottom != bottomInset {
+            pickerViewController.contentInsetBottom = bottomInset
         }
     }
 
     // MARK: - Public Methods
-    public override var inputAccessoryView: UIView? {
-        return !isDismissingWithInputBar && selectedAssetCount > 0 ? inputBar : nil
-    }
-    
-    public override var canBecomeFirstResponder: Bool {
-        return !isDismissingWithInputBar && selectedAssetCount > 0
-    }
-    
-    public override func resignFirstResponder() -> Bool {
-        if isFirstResponder {
-            return super.resignFirstResponder()
-        } else if inputBar.isFirstResponder {
-            return inputBar.resignFirstResponder()
-        }
-        return false
-    }
-
     public func restoreInputBar() {
-        isDismissingWithInputBar = false
-        reloadInputViews()
-        if selectedAssetCount > 0, !inputBar.isFirstResponder {
-            becomeFirstResponder()
-        }
+        guard shouldRestoreTextFocus else { return }
+        shouldRestoreTextFocus = false
+        inputBar.textView.becomeFirstResponder()
     }
 
     public func prepareForInputBarDismissal() {
-        isDismissingWithInputBar = true
-        _ = inputBar.textView.resignFirstResponder()
-        _ = super.resignFirstResponder()
-        reloadInputViews()
+        shouldRestoreTextFocus = shouldRestoreTextFocus || inputBar.isFirstResponder
+        _ = inputBar.resignFirstResponder()
     }
 
     // MARK: - Private Methods
-    private func updateInputBarVisibility(selectedAssetCount: Int) {
-        self.selectedAssetCount = selectedAssetCount
-        if selectedAssetCount > 0 {
-            if !inputBar.isFirstResponder, !isFirstResponder {
-                becomeFirstResponder()
-            }
-        } else {
-            _ = resignFirstResponder()
+    private func setupInputBar() {
+        let keyboardOverlap: CGFloat = 200
+        inputBarBackdrop.backgroundColor = inputBar.backgroundColor
+        inputBarBackdrop.isUserInteractionEnabled = false
+        inputBarBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        [inputBarBackdrop, inputBar].forEach {
+            $0.alpha = 0
+            view.addSubview($0)
         }
+        let backdropBottom = inputBarBackdrop.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: keyboardOverlap)
+        backdropBottom.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            inputBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            inputBarBackdrop.topAnchor.constraint(equalTo: inputBar.topAnchor),
+            inputBarBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            inputBarBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            inputBarBackdrop.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor),
+            backdropBottom
+        ])
+    }
+
+    private func updateInputBarVisibility(selectedAssetCount: Int) {
+        let wasVisible = self.selectedAssetCount > 0
+        let isVisible = selectedAssetCount > 0
+        self.selectedAssetCount = selectedAssetCount
+        guard isVisible != wasVisible else { return }
+        slideInputBar(visible: isVisible)
+        if !isVisible {
+            _ = inputBar.resignFirstResponder()
+        }
+        view.setNeedsLayout()
+    }
+
+    private func slideInputBar(visible: Bool) {
+        let animationKey = "slide"
+        let keyPath = "transform.translation.y"
+        let views = [inputBarBackdrop, inputBar]
+        let hiddenOffset = view.bounds.maxY - inputBar.frame.minY
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, !visible, self.selectedAssetCount == 0 else { return }
+            views.forEach {
+                $0.alpha = 0
+                $0.layer.removeAnimation(forKey: animationKey)
+            }
+        }
+        views.forEach {
+            let isSliding = $0.layer.animation(forKey: animationKey) != nil
+            let currentOffset = isSliding ? $0.layer.presentation()?.value(forKeyPath: keyPath) : nil
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = currentOffset ?? (visible ? hiddenOffset : 0)
+            animation.toValue = visible ? 0 : hiddenOffset
+            animation.duration = 0.15
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = visible
+            $0.alpha = 1
+            $0.layer.add(animation, forKey: animationKey)
+        }
+        CATransaction.commit()
+    }
+
+    @objc private func sheetDragged(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .began || recognizer.state == .changed,
+              recognizer.velocity(in: view.window).y > 0,
+              inputBar.isFirstResponder else { return }
+        _ = inputBar.resignFirstResponder()
+    }
+
+    @objc private func textDidBeginEditing() {
+        switchToLargeDetentIfNeeded()
     }
     
     @objc private func editButtonTapped() {
@@ -182,63 +231,12 @@ import Photos
     
     private func switchToLargeDetentIfNeeded() {
         if #available(iOS 15.0, *) {
-            if let sheet = sheetPresentationController {
+            if let sheet = sheetPresentationController, sheet.selectedDetentIdentifier != .large {
                 sheet.animateChanges {
                     sheet.selectedDetentIdentifier = .large
                 }
             }
         }
-    }
-    
-    private func hideKeyboardAccountingForBarVisibility() {
-        if selectedAssetCount > 0 {
-            if inputBar.isFirstResponder {
-                becomeFirstResponder()
-            }
-        } else {
-            _ = resignFirstResponder()
-        }
-    }
-    
-    // MARK: - Keyboard notifications
-
-    func keyboardWillChangeFrame(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let keyboardFrameValue = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue,
-              let duration = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
-              let curveValue = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt
-        else { return }
-        
-        let keyboardFrame = keyboardFrameValue.cgRectValue
-        let convertedFrame = view.convert(keyboardFrame, from: nil)
-        let intersection = view.bounds.intersection(convertedFrame)
-        let bottomInset = intersection.height
-        let keyboardWillAppear = bottomInset - inputBar.frame.size.height > 0
-        
-        if keyboardWillAppear {
-            switchToLargeDetentIfNeeded()
-        }
-        
-        UIView.animate(withDuration: duration,
-                       delay: 0,
-                       options: UIView.AnimationOptions(rawValue: curveValue << 16),
-                       animations: {
-            self.pickerViewController.contentInsetBottom = bottomInset
-        }, completion: nil)
-    }
-
-    func keyboardWillHide(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let duration = userInfo[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double,
-              let curveValue = userInfo[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt
-        else { return }
-        
-        UIView.animate(withDuration: duration,
-                       delay: 0,
-                       options: UIView.AnimationOptions(rawValue: curveValue << 16),
-                       animations: {
-            self.pickerViewController.contentInsetBottom = self.view.safeAreaInsets.bottom
-        }, completion: nil)
     }
 }
 
@@ -285,7 +283,7 @@ extension IMPickerWrapperViewController: UISheetPresentationControllerDelegate {
     public func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheetPresentationController: UISheetPresentationController) {
         if let detent = sheetPresentationController.selectedDetentIdentifier {
             if detent.rawValue == "custom.detent" {
-                hideKeyboardAccountingForBarVisibility()
+                _ = inputBar.resignFirstResponder()
             }
         }
     }
