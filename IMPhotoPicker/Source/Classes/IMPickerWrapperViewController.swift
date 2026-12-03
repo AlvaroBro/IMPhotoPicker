@@ -49,7 +49,6 @@ import Photos
     private let childNavigationController: UINavigationController
     private var selectedAssetCount: Int = 0
     private var shouldRestoreTextFocus = false
-    private let inputBarBackdrop = UIView()
     private var editThumbnailRequests: [PHImageRequestID] = []
 
     // MARK: - Initializers
@@ -62,7 +61,7 @@ import Photos
         pickerViewController.delegate = self
         
         NotificationCenter.default.addObserver(self,
-                                               selector: #selector(textDidBeginEditing),
+                                               selector: #selector(switchToLargeDetentIfNeeded),
                                                name: UITextView.textDidBeginEditingNotification,
                                                object: inputBar.textView)
     }
@@ -113,13 +112,13 @@ import Photos
     }
 
     // MARK: - Public Methods
-    public func restoreInputBar() {
+    public func resumeTextEditing() {
         guard shouldRestoreTextFocus else { return }
         shouldRestoreTextFocus = false
         inputBar.textView.becomeFirstResponder()
     }
 
-    public func prepareForInputBarDismissal() {
+    public func suspendTextEditing() {
         shouldRestoreTextFocus = shouldRestoreTextFocus || inputBar.isFirstResponder
         _ = inputBar.resignFirstResponder()
     }
@@ -127,13 +126,13 @@ import Photos
     // MARK: - Private Methods
     private func setupInputBar() {
         let keyboardOverlap: CGFloat = 200
+        let inputBarBackdrop = UIView()
         inputBarBackdrop.backgroundColor = inputBar.backgroundColor
         inputBarBackdrop.isUserInteractionEnabled = false
         inputBarBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        [inputBarBackdrop, inputBar].forEach {
-            $0.alpha = 0
-            view.addSubview($0)
-        }
+        inputBar.insertSubview(inputBarBackdrop, at: 0)
+        inputBar.alpha = 0
+        view.addSubview(inputBar)
         let backdropBottom = inputBarBackdrop.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: keyboardOverlap)
         backdropBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -163,29 +162,25 @@ import Photos
     private func slideInputBar(visible: Bool) {
         let animationKey = "slide"
         let keyPath = "transform.translation.y"
-        let views = [inputBarBackdrop, inputBar]
+        let layer = inputBar.layer
         let hiddenOffset = view.bounds.maxY - inputBar.frame.minY
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, !visible, self.selectedAssetCount == 0 else { return }
-            views.forEach {
-                $0.alpha = 0
-                $0.layer.removeAnimation(forKey: animationKey)
-            }
+            self.inputBar.alpha = 0
+            layer.removeAnimation(forKey: animationKey)
         }
-        views.forEach {
-            let isSliding = $0.layer.animation(forKey: animationKey) != nil
-            let currentOffset = isSliding ? $0.layer.presentation()?.value(forKeyPath: keyPath) : nil
-            let animation = CABasicAnimation(keyPath: keyPath)
-            animation.fromValue = currentOffset ?? (visible ? hiddenOffset : 0)
-            animation.toValue = visible ? 0 : hiddenOffset
-            animation.duration = 0.15
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            animation.fillMode = .forwards
-            animation.isRemovedOnCompletion = visible
-            $0.alpha = 1
-            $0.layer.add(animation, forKey: animationKey)
-        }
+        let isSliding = layer.animation(forKey: animationKey) != nil
+        let currentOffset = isSliding ? layer.presentation()?.value(forKeyPath: keyPath) : nil
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.fromValue = currentOffset ?? (visible ? hiddenOffset : 0)
+        animation.toValue = visible ? 0 : hiddenOffset
+        animation.duration = 0.15
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = visible
+        inputBar.alpha = 1
+        layer.add(animation, forKey: animationKey)
         CATransaction.commit()
     }
 
@@ -196,10 +191,6 @@ import Photos
         _ = inputBar.resignFirstResponder()
     }
 
-    @objc private func textDidBeginEditing() {
-        switchToLargeDetentIfNeeded()
-    }
-    
     @objc private func editButtonTapped() {
         delegate?.pickerWrapperViewController?(self, didTapEditWithText: inputBar.textView.text ?? "", selection: pickerViewController.assets, hdModeEnabled: pickerViewController.isHDModeEnabled)
     }
@@ -229,7 +220,7 @@ import Photos
         delegate?.pickerWrapperViewController(self, didTapSendWithText: inputBar.textView.text ?? "", selection: pickerViewController.assets, hdModeEnabled: pickerViewController.isHDModeEnabled)
     }
     
-    private func switchToLargeDetentIfNeeded() {
+    @objc private func switchToLargeDetentIfNeeded() {
         if #available(iOS 15.0, *) {
             if let sheet = sheetPresentationController, sheet.selectedDetentIdentifier != .large {
                 sheet.animateChanges {

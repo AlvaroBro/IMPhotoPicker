@@ -105,14 +105,12 @@ import UIKit
         return textView.isFirstResponder
     }
 
-    public override var intrinsicContentSize: CGSize {
-        let bottomInset = safeAreaInsets.bottom
-        return CGSize(width: UIView.noIntrinsicMetric, height: 56 + bottomInset)
-    }
-
-    public override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        invalidateIntrinsicContentSize()
+    public var text: String? {
+        get { textView.text }
+        set {
+            textView.text = newValue
+            textViewDidChange(textView)
+        }
     }
 
     public func applyConfiguration(_ config: IMInputBarConfiguration?) {
